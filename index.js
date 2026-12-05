@@ -108,13 +108,33 @@ class TuyaLan {
         });
 
         const deviceIds = Object.keys(devices);
-        if (deviceIds.length === 0) return this.log.error('No valid configured devices found.');
+        if (deviceIds.length === 0 && fakeDevices.length === 0) return this.log.error('No valid configured devices found.');
 
-        this.log.info('Starting discovery...');
+        // A device with a configured ip is connected straight away (the same path the 60 s
+        // fallback below takes), instead of waiting for UDP discovery first. Discovery can't
+        // work across VLANs/subnets anyway, which made every restart a 60 s outage.
+        // Set "discoverDevicesWithIp": true on the platform for the old behaviour (discovery
+        // first, where a discovered ip wins over the configured one).
+        const discoverWithIp = this.config.discoverDevicesWithIp === true;
+        const discoverIds = deviceIds.filter(deviceId => discoverWithIp || !devices[deviceId].ip);
+        deviceIds.forEach(deviceId => {
+            if (discoverIds.includes(deviceId)) return;
+            connectedDevices.push(deviceId);
+            this.log.info('Connecting to %s (%s) via %s (ip configured, discovery skipped).', devices[deviceId].name, deviceId, devices[deviceId].ip);
+            this.addAccessory(new TuyaAccessory({
+                ...devices[deviceId],
+                log: this.log,
+                UUID: UUID.generate(PLUGIN_NAME + ':' + deviceId),
+                connect: false
+            }));
+        });
 
-        TuyaDiscovery.start({ids: deviceIds, log: this.log})
+        if (discoverIds.length > 0) this.log.info('Starting discovery...');
+
+        if (discoverIds.length > 0) TuyaDiscovery.start({ids: discoverIds, log: this.log})
             .on('discover', config => {
                 if (!config || !config.id) return;
+                if (connectedDevices.includes(config.id)) return;
                 if (!devices[config.id]) return this.log.warn('Discovered a device that has not been configured yet (%s@%s).', config.id, config.ip);
 
                 connectedDevices.push(config.id);
@@ -140,8 +160,8 @@ class TuyaLan {
             }));
         });
 
-        setTimeout(() => {
-            deviceIds.forEach(deviceId => {
+        if (discoverIds.length > 0) setTimeout(() => {
+            discoverIds.forEach(deviceId => {
                 if (connectedDevices.includes(deviceId)) return;
 
                 if (devices[deviceId].ip) {
@@ -179,7 +199,7 @@ class TuyaLan {
                         !(characteristic.props.perms.includes(Perms.PAIRED_WRITE) && characteristic.props.perms.includes(Perms.NOTIFY))
                     ) return;
 
-                    this.log.info('Marked %s unreachable by faulting Service.%s.%s', accessory.displayName, service.displayName, characteristic.displayName);
+                    this.log.info('%s shows No Response until connected (Service.%s.%s)', accessory.displayName, service.displayName, characteristic.displayName);
 
                     characteristic.updateValue(new Error('Unreachable'));
                     return true;

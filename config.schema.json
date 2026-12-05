@@ -511,6 +511,12 @@
               }
             }
           }
+        },
+        "discoverDevicesWithIp": {
+          "title": "Discover devices that have an IP set",
+          "type": "boolean",
+          "default": false,
+          "description": "Off (default): a device with an IP is connected straight away. On: wait for UDP discovery first (up to 60 s), as before 3.2.1. Discovery only works on the same subnet/VLAN as Homebridge."
         }
       }
     }
